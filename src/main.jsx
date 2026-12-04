@@ -150,7 +150,12 @@ function AuthPage({ register = false }) {
       }
       if (result.data.session) navigate('/home');
     } catch (err) {
-      const text = err.message || 'Could not sign in. Check your details.';
+      const raw = err.message || '';
+      const text = register && /already registered|already exists/i.test(raw)
+        ? 'This email already has a LIFE XP account. Go to Log in and choose Forgot password? to set a new password.'
+        : !register && /invalid login credentials/i.test(raw)
+          ? 'That email and password do not match. Choose Forgot password? to set a new password.'
+          : raw || 'Could not sign in. Check your details.';
       setError(text);
       setConfirmationNeeded(!register && /email not confirmed/i.test(text));
     } finally { setBusy(false); }
