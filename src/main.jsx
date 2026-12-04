@@ -77,9 +77,9 @@ function Protected({ children }) {
 }
 
 function Intro() {
-  const { session, loading } = useContext(Auth);
+  const { loading } = useContext(Auth);
   if (loading) return <main className="shell main"><Loading /></main>;
-  const actions = session ? <Link className="btn" to="/home">Open dashboard →</Link> : <div className="hero-actions intro-auth-actions"><Link className="btn" to="/login">Log in</Link><Link className="btn secondary" to="/register">Sign up</Link></div>;
+  const actions = <div className="hero-actions intro-auth-actions"><Link className="btn" to="/login">Log in</Link><Link className="btn secondary" to="/register">Create account</Link></div>;
   return <main className="wrap main">
     <section className="hero intro-hero"><div className="eyebrow">Your personal growth companion</div><h1>Make progress<br/>feel like a game.</h1>
       <p>Build habits that stick, make progress you can see, and celebrate every version of you along the way. LIFE XP helps you turn the things you care about into small, doable steps.</p>
