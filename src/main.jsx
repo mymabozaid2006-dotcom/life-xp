@@ -9,8 +9,9 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 const Auth = createContext(null);
 const api = async (path, token) => {
-  const response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${token}` } });
-  const body = await response.json();
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  const isJson = response.headers.get('content-type')?.includes('application/json');
+  const body = isJson ? await response.json() : { error: 'The API returned an unexpected page instead of JSON.' };
   if (!response.ok) throw new Error(body.error || 'Request failed');
   return body;
 };
@@ -45,9 +46,76 @@ function Protected({ children }) {
 function Intro() { return <main className="wrap main"><section className="hero"><div className="eyebrow">Your personal growth companion</div><h1>Make progress feel like a game.</h1><p>Build habits that stick, make progress you can see, and celebrate every step.</p><Link className="btn" to="/register">Get started →</Link><Link className="btn secondary" to="/login">Log in</Link></section><section className="grid three section">{[['🎯','Set personal goals'],['✓','Build daily habits'],['⚡','Track your progress']].map(([icon,title])=><article className="card" key={title}><div className="icon">{icon}</div><h2>{title}</h2><p className="muted">Turn meaningful plans into small steps and celebrate your progress.</p></article>)}</section></main>; }
 
 function AuthPage({ register=false }) {
-  const { supabase: client } = useContext(Auth); const navigate=useNavigate(); const [error,setError]=useState(''); const [busy,setBusy]=useState(false);
-  async function submit(e){e.preventDefault();setError('');if(!client){setError('Supabase is not configured. Add the VITE_SUPABASE settings to .env.local.');return}const f=new FormData(e.currentTarget);const email=String(f.get('email')).trim();const password=String(f.get('password'));if(password.length<8){setError('Use a password with at least 8 characters.');return}setBusy(true);try{const result=register?await client.auth.signUp({email,password,options:{data:{name:String(f.get('name')).trim()}}}):await client.auth.signInWithPassword({email,password});if(result.error)throw result.error;if(register&&!result.data.session){setError('Check your email to confirm your account, then log in.');return}navigate('/home')}catch(err){setError(err.message||'Could not sign in. Check your details.')}finally{setBusy(false)}}
-  return <main className="wrap main"><section className="card auth-card"><Link className="brand" to="/"><span className="brand-mark">✦</span>LIFE XP</Link><div className="eyebrow">{register?'Start your next chapter':'Good to see you again'}</div><h1>{register?'Create your account':'Welcome back'}</h1><p className="muted">{register?'A little progress adds up to a lot.':'Your next small win is waiting.'}</p><form onSubmit={submit}>{register&&<label>Name<input name="name" required maxLength="100" autoComplete="name" /></label>}<label>Email address<input name="email" type="email" required autoComplete="email" /></label><label>Password<input name="password" type="password" required minLength="8" autoComplete={register?'new-password':'current-password'} /></label>{error&&<p className="error" role="alert">{error}</p>}<button disabled={busy}>{busy?'Please wait…':register?'Create account →':'Log in →'}</button></form><p className="tiny">{register?'Already have an account? ':'New to LIFE XP? '}<Link to={register?'/login':'/register'}>{register?'Log in':'Create an account'}</Link></p></section></main>;
+  const { supabase: client } = useContext(Auth);
+  const navigate = useNavigate();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [email, setEmail] = useState('');
+  const [confirmationNeeded, setConfirmationNeeded] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setError('');
+    setConfirmationNeeded(false);
+    if (!client) {
+      setError('Supabase is not configured. Add the VITE_SUPABASE settings to .env.local.');
+      return;
+    }
+    const form = new FormData(e.currentTarget);
+    const address = String(form.get('email')).trim();
+    const password = String(form.get('password'));
+    setEmail(address);
+    if (password.length < 8) {
+      setError('Use a password with at least 8 characters.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = register
+        ? await client.auth.signUp({
+            email: address,
+            password,
+            options: {
+              data: { name: String(form.get('name')).trim() },
+            },
+          })
+        : await client.auth.signInWithPassword({ email: address, password });
+      if (result.error) throw result.error;
+      if (register && !result.data.session) {
+        setError('Check your email to confirm your account, then log in.');
+        return;
+      }
+      navigate('/home');
+    } catch (err) {
+      const message = err.message || 'Could not sign in. Check your details.';
+      setError(message);
+      setConfirmationNeeded(!register && /email not confirmed/i.test(message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendConfirmation() {
+    if (!client || !email) return;
+    setResending(true);
+    setError('');
+    try {
+      const { error: resendError } = await client.auth.resend({
+        type: 'signup',
+        email,
+      });
+      if (resendError) throw resendError;
+      setConfirmationNeeded(false);
+      setError('Confirmation email sent. Check your inbox and spam folder.');
+    } catch (err) {
+      setError(err.message || 'Could not send a confirmation email. Try again shortly.');
+    } finally {
+      setResending(false);
+    }
+  }
+
+  return <main className="wrap main"><section className="card auth-card"><Link className="brand" to="/"><span className="brand-mark">✦</span>LIFE XP</Link><div className="eyebrow">{register?'Start your next chapter':'Good to see you again'}</div><h1>{register?'Create your account':'Welcome back'}</h1><p className="muted">{register?'A little progress adds up to a lot.':'Your next small win is waiting.'}</p><form onSubmit={submit}>{register&&<label>Name<input name="name" required maxLength="100" autoComplete="name" /></label>}<label>Email address<input name="email" type="email" required autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} /></label><label>Password<input name="password" type="password" required minLength="8" autoComplete={register?'new-password':'current-password'} /></label>{error&&<p className="error" role="alert">{error}</p>}<button disabled={busy}>{busy?'Please wait…':register?'Create account →':'Log in →'}</button>{confirmationNeeded&&<button type="button" className="secondary" onClick={resendConfirmation} disabled={resending}>{resending?'Sending…':'Resend confirmation email'}</button>}</form><p className="tiny">{register?'Already have an account? ':'New to LIFE XP? '}<Link to={register?'/login':'/register'}>{register?'Log in':'Create an account'}</Link></p></section></main>;
 }
 
 function DashboardPage({ title, description, endpoint }) {
@@ -62,3 +130,4 @@ function App(){return <AuthProvider><BrowserRouter><Shell><Routes><Route path="/
 function Profile(){const {session}=useContext(Auth);return <main className="wrap main"><div className="eyebrow">Your account</div><h1>User Profile</h1><section className="card"><p>{session?.user?.user_metadata?.name||'LIFE XP member'}</p><p className="muted">{session?.user?.email}</p></section></main>}
 
 createRoot(document.getElementById('root')).render(<React.StrictMode><App/></React.StrictMode>);
+
