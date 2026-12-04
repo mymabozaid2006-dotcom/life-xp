@@ -28,6 +28,7 @@ const json = value => JSON.stringify(value);
 function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [recovery, setRecovery] = useState(false);
   useEffect(() => {
     let active = true;
     if (!supabase) { setLoading(false); return undefined; }
@@ -35,10 +36,10 @@ function AuthProvider({ children }) {
       if (active) { setSession(data?.session || null); setLoading(false); }
       if (error) console.error(error);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
+    const { data } = supabase.auth.onAuthStateChange((event, next) => { setSession(next); if (event === 'PASSWORD_RECOVERY') setRecovery(true); });
     return () => { active = false; data.subscription.unsubscribe(); };
   }, []);
-  const value = useMemo(() => ({ supabase, session, loading }), [session, loading]);
+  const value = useMemo(() => ({ supabase, session, loading, recovery, setRecovery }), [session, loading, recovery]);
   return <Auth.Provider value={value}>{children}</Auth.Provider>;
 }
 
@@ -52,7 +53,7 @@ function Shell({ children }) {
     const { error } = await client.auth.signOut();
     if (!error) navigate('/login');
   }
-  if (isPublicPage) return <><header className="intro-header shell"><Link className="brand" to="/"><span className="brand-mark">✦</span>LIFE XP</Link>{location.pathname === '/' && <Link className="intro-login" to="/login">Already have an account? <b>Log in →</b></Link>}</header>{children}</>;
+  if (isPublicPage) return <><header className="intro-header shell"><Link className="brand" to="/"><span className="brand-mark">✦</span>LIFE XP</Link></header>{children}</>;
   return <>
     <header className="topbar"><div className="nav wrap">
       <Link className="brand" to="/home"><span className="brand-mark">✦</span>LIFE XP</Link>
@@ -78,28 +79,56 @@ function Protected({ children }) {
 function Intro() {
   const { session, loading } = useContext(Auth);
   if (loading) return <main className="shell main"><Loading /></main>;
-  if (session) return <Navigate to="/home" replace />;
+  const actions = session ? <Link className="btn" to="/home">Open dashboard →</Link> : <div className="hero-actions intro-auth-actions"><Link className="btn" to="/login">Log in</Link><Link className="btn secondary" to="/register">Sign up</Link></div>;
   return <main className="wrap main">
     <section className="hero intro-hero"><div className="eyebrow">Your personal growth companion</div><h1>Make progress<br/>feel like a game.</h1>
       <p>Build habits that stick, make progress you can see, and celebrate every version of you along the way. LIFE XP helps you turn the things you care about into small, doable steps.</p>
-      <div className="hero-actions"><Link className="btn" to="/register">Get started →</Link><a className="btn secondary" href="#how-it-works">See how it works</a></div><div className="intro-note">Free to explore · Just-for-fun XP · Your goals, your pace</div>
+      {actions}<a className="intro-how-link" href="#how-it-works">See how it works ↓</a><div className="intro-note">Free to explore · Just-for-fun XP · Your goals, your pace</div>
       <div className="intro-orbit" aria-hidden="true"><div className="orbit-center">✦</div><span className="orbit-chip chip-one">⚡ +20 XP</span><span className="orbit-chip chip-two">🎯 Goal reached</span><span className="orbit-chip chip-three">🔥 7 day streak</span></div>
     </section>
     <section className="section intro-section"><div className="eyebrow">What you can do</div><h2 className="intro-heading">A little structure. A lot of momentum.</h2><p className="subtitle">LIFE XP gives your everyday effort a place to grow.</p><div className="grid three intro-features">{[['🎯','Set personal goals','Choose meaningful goals, break them into steps, and see how far you’ve come.'],['✓','Build daily habits','Use bite-sized tasks and weekly challenges to make consistency feel achievable.'],['⚡','Track your progress','Earn XP, grow your streaks, and celebrate milestones as you move forward.']].map(([icon,title,desc])=><article className="card" key={title}><div className="icon">{icon}</div><h3>{title}</h3><p className="muted">{desc}</p></article>)}</div></section>
     <section className="section card intro-how" id="how-it-works"><div><div className="eyebrow">How it works</div><h2 className="intro-heading">Your next step starts small.</h2><p className="muted">No perfect routine required. Just show up for the next thing that matters to you.</p></div><div className="intro-steps">{[['01','Pick a goal','Choose something you want to make time for.'],['02','Take a small action','Turn your goal into a task you can do today.'],['03','Notice your progress','Keep going, earn XP, and celebrate each win.']].map(([n,title,desc])=><div className="intro-step" key={n}><span>{n}</span><div><b>{title}</b><small>{desc}</small></div></div>)}</div></section>
-    <section className="section intro-cta"><div className="eyebrow">Ready when you are</div><h2>Start building a life that feels like yours.</h2><p className="muted">Create your account to explore your goals, tasks, and progress.</p><Link className="btn" to="/register">Get started →</Link><p className="tiny">Already signed up? <Link to="/login">Log in</Link></p></section>
   </main>;
 }
 
 function AuthPage({ register = false }) {
-  const { supabase: client } = useContext(Auth);
+  const { supabase: client, recovery, setRecovery } = useContext(Auth);
   const navigate = useNavigate();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [resending, setResending] = useState(false);
   const [email, setEmail] = useState('');
   const [confirmationNeeded, setConfirmationNeeded] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('mode') === 'recovery' || recovery) setRecoveryMode(true); }, [recovery]);
+
+  async function sendReset(event) {
+    event.preventDefault(); setError(''); setMessage('');
+    if (!client) { setError('Supabase is not configured.'); return; }
+    if (!email.trim()) { setError('Enter your email address first.'); return; }
+    setBusy(true);
+    try {
+      const { error: resetError } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/login?mode=recovery` });
+      if (resetError) throw resetError;
+      setMessage('If an account exists for this email, a password reset link will arrive shortly.');
+    } catch (err) { setError(err.message || 'Could not start password reset.'); }
+    finally { setBusy(false); }
+  }
+
+  async function saveNewPassword(event) {
+    event.preventDefault(); setError(''); setMessage('');
+    const nextPassword = String(new FormData(event.currentTarget).get('new-password') || '');
+    if (nextPassword.length < 8) { setError('Use a password with at least 8 characters.'); return; }
+    setBusy(true);
+    try {
+      const { error: updateError } = await client.auth.updateUser({ password: nextPassword });
+      if (updateError) throw updateError;
+      setRecovery(false); setRecoveryMode(false); navigate('/home');
+    } catch (err) { setError(err.message || 'Could not update your password.'); }
+    finally { setBusy(false); }
+  }
 
   async function submit(event) {
     event.preventDefault(); setMessage(''); setError(''); setConfirmationNeeded(false);
@@ -116,7 +145,7 @@ function AuthPage({ register = false }) {
         : await client.auth.signInWithPassword({ email: address, password });
       if (result.error) throw result.error;
       if (register && !result.data.session) {
-        setMessage('Your account was created. Confirm your email using the link we sent, then log in.');
+        setMessage('Account created. Email confirmation is still enabled for this Supabase project. Turn it off in Supabase Auth settings to sign in immediately.');
         return;
       }
       if (result.data.session) navigate('/home');
@@ -127,32 +156,23 @@ function AuthPage({ register = false }) {
     } finally { setBusy(false); }
   }
 
-  async function resendConfirmation() {
-    if (!client || !email) return;
-    setResending(true); setError(''); setMessage('');
-    try {
-      const { error: resendError } = await client.auth.resend({ type: 'signup', email });
-      if (resendError) throw resendError;
-      setConfirmationNeeded(false);
-      setMessage('Confirmation email sent. Check your inbox and spam folder.');
-    } catch (err) { setError(err.message || 'Could not send a confirmation email. Try again shortly.'); }
-    finally { setResending(false); }
-  }
-
   return <main className="wrap main"><section className="card auth-card">
     <Link className="brand" to="/"><span className="brand-mark">✦</span>LIFE XP</Link>
-    <div className="eyebrow">{register ? 'Start your next chapter' : 'Good to see you again'}</div>
-    <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
-    <p className="muted">{register ? 'A little progress adds up to a lot.' : 'Your next small win is waiting.'}</p>
-    <form onSubmit={submit}>
+    <div className="eyebrow">{recoveryMode ? 'Account recovery' : register ? 'Start your next chapter' : 'Good to see you again'}</div>
+    <h1>{recoveryMode ? 'Set a new password' : resetMode ? 'Reset your password' : register ? 'Create your account' : 'Welcome back'}</h1>
+    <p className="muted">{recoveryMode ? 'Choose a new password for your account.' : resetMode ? 'We’ll send a secure reset link if this email has an account.' : register ? 'A little progress adds up to a lot.' : 'Your next small win is waiting.'}</p>
+    {recoveryMode ? <form onSubmit={saveNewPassword}><label>New password<div className="password-field"><input name="new-password" type={showPassword?'text':'password'} required minLength="8" autoComplete="new-password"/><button type="button" className="password-toggle" onClick={()=>setShowPassword(v=>!v)}>{showPassword?'Hide':'Show'}</button></div></label>{error&&<p className="error" role="alert">{error}</p>}<button disabled={busy}>{busy?'Saving…':'Save new password'}</button></form>
+    : resetMode ? <form onSubmit={sendReset}><label>Email address<input name="email" type="email" required autoComplete="email" value={email} onChange={event=>setEmail(event.target.value)}/></label>{error&&<p className="error" role="alert">{error}</p>}{message&&<p className="success" role="status">{message}</p>}<button disabled={busy}>{busy?'Sending…':'Send reset link'}</button><button type="button" className="secondary" onClick={()=>{setResetMode(false);setMessage('');setError('');}}>Back to log in</button></form>
+    : <form onSubmit={submit}>
       {register && <label>Name<input name="name" required maxLength="100" autoComplete="name" /></label>}
       <label>Email address<input name="email" type="email" required autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /></label>
-      <label>Password<input name="password" type="password" required minLength="8" autoComplete={register ? 'new-password' : 'current-password'} /></label>
+      <label>Password<div className="password-field"><input name="password" type={showPassword?'text':'password'} required minLength="8" autoComplete={register ? 'new-password' : 'current-password'} /><button type="button" className="password-toggle" onClick={()=>setShowPassword(v=>!v)}>{showPassword?'Hide':'Show'}</button></div></label>
       {error && <p className="error" role="alert">{error}</p>}{message && <p className="success" role="status">{message}</p>}
       <button disabled={busy}>{busy ? 'Please wait…' : register ? 'Create account →' : 'Log in →'}</button>
-      {confirmationNeeded && <button type="button" className="secondary" onClick={resendConfirmation} disabled={resending}>{resending ? 'Sending…' : 'Resend confirmation email'}</button>}
-    </form>
-    <p className="tiny">{register ? 'Already have an account? ' : 'New to LIFE XP? '}<Link to={register ? '/login' : '/register'}>{register ? 'Log in' : 'Create an account'}</Link></p>
+      {!register&&<button type="button" className="text-button" onClick={()=>{setResetMode(true);setError('');setMessage('');}}>Forgot password?</button>}
+      {confirmationNeeded&&<p className="error">This account’s email is not confirmed. Disable email confirmation in Supabase Auth settings or confirm the account.</p>}
+    </form>}
+    {!recoveryMode&&!resetMode&&<p className="tiny">{register ? 'Already have an account? ' : 'New to LIFE XP? '}<Link to={register ? '/login' : '/register'}>{register ? 'Log in' : 'Create an account'}</Link></p>}
   </section></main>;
 }
 
